@@ -1,0 +1,56 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// 美学评价记录
+model AestheticEvaluation {
+  id          String   @id @default(cuid())
+  
+  // 图片信息
+  imageUrl    String   // 图片URL或base64数据
+  imageName   String?  // 原始文件名
+  
+  // 图片分类
+  category    String   // 图片分类：packaging_design, product_label, photograph, artwork, other
+  categoryConfidence Float // 分类置信度
+  categoryDescription String? // 分类描述
+  
+  // 评价类型
+  evaluationType String  // 评价类型：packaging, photograph, artwork
+  
+  // 包装设计评分 (0-100)
+  colorHarmony      Float?  // 色彩和谐度
+  compositionBalance Float?  // 构图平衡度
+  visualHierarchy   Float?  // 视觉层次感
+  brandIdentity     Float?  // 品牌识别度
+  informationClarity Float?  // 信息清晰度
+  creativityScore   Float?  // 创意新颖度
+  
+  // 摄影作品评分 (0-100)
+  composition       Float?  // 构图质量
+  lighting          Float?  // 光线运用
+  colorTone         Float?  // 色调氛围
+  subjectFocus      Float?  // 主体突出
+  emotionalImpact   Float?  // 情感冲击
+  technicalQuality  Float?  // 技术质量
+  
+  // 整体评分
+  overallScore      Float   // 整体美学评分
+  
+  // 评价详情
+  strengths         String  // 优点分析
+  improvements      String  // 改进建议
+  detailedAnalysis  String  // 详细分析报告
+  
+  // 元数据
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
