@@ -1,6 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
-import ZAI from 'z-ai-web-dev-sdk';
 import { db } from '@/lib/db';
+import fs from 'fs/promises';
+import path from 'path';
+import os from 'os';
+
+// 加载配置
+async function loadConfig() {
+  const homeDir = os.homedir();
+  const configPaths = [
+    path.join(process.cwd(), '.z-ai-config'),
+    path.join(homeDir, '.z-ai-config'),
+    '/etc/.z-ai-config'
+  ];
+  for (const filePath of configPaths) {
+    try {
+      const configStr = await fs.readFile(filePath, 'utf-8');
+      const config = JSON.parse(configStr);
+      if (config.baseUrl && config.apiKey) {
+        return config;
+      }
+    } catch {
+      // Continue to next path
+    }
+  }
+  throw new Error('Configuration file not found');
+}
 
 // 图片分类提示词
 const CLASSIFICATION_PROMPT = `请分析这张图片，判断其类型。请严格按照以下JSON格式返回结果（不要包含任何其他文字，不要使用markdown代码块）：
@@ -87,12 +111,10 @@ interface EvaluationResult {
 }
 
 // 安全解析JSON
-function safeParseJSON(content: string): any {
+function safeParseJSON(content: string): unknown {
   try {
-    // 尝试直接解析
     return JSON.parse(content);
   } catch {
-    // 尝试提取JSON部分
     const jsonMatch = content.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       try {
@@ -105,27 +127,57 @@ function safeParseJSON(content: string): any {
   }
 }
 
-// 分类图片
-async function classifyImage(zai: Awaited<ReturnType<typeof ZAI.create>>, imageUrl: string): Promise<ClassificationResult> {
-  const response = await zai.chat.completions.createVision({
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: CLASSIFICATION_PROMPT },
-          { type: 'image_url', image_url: { url: imageUrl } }
-        ]
-      }
-    ],
-    thinking: { type: 'disabled' }
+// 调用智谱 Vision API
+async function callVisionAPI(
+  apiKey: string, 
+  baseUrl: string, 
+  imageUrl: string, 
+  prompt: string
+): Promise<string> {
+  const url = `${baseUrl}/chat/completions`;
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: 'glm-4v-flash',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: imageUrl } }
+          ]
+        }
+      ],
+    }),
   });
 
-  const content = response.choices[0]?.message?.content;
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`API request failed with status ${response.status}: ${errorText}`);
+  }
+
+  const data = await response.json();
+  return data.choices[0]?.message?.content || '';
+}
+
+// 分类图片
+async function classifyImage(
+  apiKey: string, 
+  baseUrl: string, 
+  imageUrl: string
+): Promise<ClassificationResult> {
+  const content = await callVisionAPI(apiKey, baseUrl, imageUrl, CLASSIFICATION_PROMPT);
+  
   if (!content) {
     throw new Error('分类失败：无法获取AI响应');
   }
 
-  const result = safeParseJSON(content);
+  const result = safeParseJSON(content) as Record<string, unknown> | null;
   if (!result) {
     console.error('分类JSON解析失败，原始内容:', content);
     return {
@@ -135,16 +187,15 @@ async function classifyImage(zai: Awaited<ReturnType<typeof ZAI.create>>, imageU
     };
   }
 
-  // 验证分类值
   const validCategories = ['packaging_design', 'product_label', 'photograph', 'artwork', 'other'];
-  if (!validCategories.includes(result.category)) {
+  if (!validCategories.includes(result.category as string)) {
     result.category = 'other';
   }
 
   return {
-    category: result.category,
-    confidence: Math.max(0, Math.min(1, result.confidence || 0.5)),
-    description: result.description || '图片内容'
+    category: result.category as string,
+    confidence: Math.max(0, Math.min(1, (result.confidence as number) || 0.5)),
+    description: (result.description as string) || '图片内容'
   };
 }
 
@@ -184,6 +235,18 @@ const validateScore = (score: number | undefined): number | null => {
   return Math.max(0, Math.min(100, score));
 };
 
+// 获取分类标签
+function getCategoryLabel(category: string): string {
+  const labels: Record<string, string> = {
+    packaging_design: '包装设计',
+    product_label: '产品标签',
+    photograph: '摄影照片',
+    artwork: '艺术作品',
+    other: '其他类型'
+  };
+  return labels[category] || '未知类型';
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -196,17 +259,54 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 初始化VLM
-    const zai = await ZAI.create();
-
     // 准备图片URL
     let imageUrl = image;
     if (!image.startsWith('http') && !image.startsWith('data:')) {
       imageUrl = `data:image/jpeg;base64,${image}`;
     }
 
+    // 加载配置
+    let config;
+    try {
+      config = await loadConfig();
+    } catch {
+      return NextResponse.json(
+        { 
+          error: 'AI服务配置错误，请检查配置文件。',
+          errorType: 'SERVICE_UNAVAILABLE',
+          details: '配置文件 .z-ai-config 未找到'
+        },
+        { status: 503 }
+      );
+    }
+
+    const { apiKey, baseUrl } = config;
+
     // 第一步：图片分类
-    const classification = await classifyImage(zai, imageUrl);
+    let classification: ClassificationResult;
+    try {
+      classification = await classifyImage(apiKey, baseUrl, imageUrl);
+    } catch (classifyError: unknown) {
+      const errorMsg = classifyError instanceof Error ? classifyError.message : '未知错误';
+      console.error('分类错误:', classifyError);
+      
+      if (errorMsg.includes('401') || errorMsg.includes('authentication') || errorMsg.includes('apiKey')) {
+        return NextResponse.json(
+          { 
+            error: 'AI服务认证失败，请检查API Key是否正确。',
+            errorType: 'AUTH_ERROR',
+            details: errorMsg
+          },
+          { status: 503 }
+        );
+      }
+      
+      classification = {
+        category: 'other',
+        confidence: 0.5,
+        description: '由于服务暂时不可用，无法自动识别图片类型'
+      };
+    }
     
     // 如果开启了"仅包装设计"模式，检查分类结果
     if (packagingOnly) {
@@ -229,20 +329,29 @@ export async function POST(request: NextRequest) {
     const evaluationType = getEvaluationType(classification.category);
 
     // 第三步：进行美学评价
-    const response = await zai.chat.completions.createVision({
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: evaluationPrompt },
-            { type: 'image_url', image_url: { url: imageUrl } }
-          ]
-        }
-      ],
-      thinking: { type: 'disabled' }
-    });
-
-    const content = response.choices[0]?.message?.content;
+    let content: string;
+    try {
+      content = await callVisionAPI(apiKey, baseUrl, imageUrl, evaluationPrompt);
+    } catch (evalError: unknown) {
+      const errorMsg = evalError instanceof Error ? evalError.message : '未知错误';
+      console.error('评价错误:', evalError);
+      
+      if (errorMsg.includes('401') || errorMsg.includes('authentication')) {
+        return NextResponse.json(
+          { 
+            error: 'AI服务认证失败，请检查API Key是否正确。',
+            errorType: 'AUTH_ERROR',
+            details: errorMsg
+          },
+          { status: 503 }
+        );
+      }
+      
+      return NextResponse.json(
+        { error: '评价失败，请重试', errorType: 'EVALUATION_ERROR', details: errorMsg },
+        { status: 500 }
+      );
+    }
     
     if (!content) {
       return NextResponse.json(
@@ -252,7 +361,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 解析评价结果
-    const evaluationData = safeParseJSON(content);
+    const evaluationData = safeParseJSON(content) as Record<string, unknown> | null;
     if (!evaluationData) {
       console.error('评价JSON解析失败，原始内容:', content);
       return NextResponse.json(
@@ -263,27 +372,27 @@ export async function POST(request: NextRequest) {
 
     // 构建评价结果
     const evaluation: EvaluationResult = {
-      overallScore: validateScore(evaluationData.overallScore) || 0,
-      strengths: evaluationData.strengths || '无法分析',
-      improvements: evaluationData.improvements || '无法分析',
-      detailedAnalysis: evaluationData.detailedAnalysis || '无法分析'
+      overallScore: validateScore(evaluationData.overallScore as number) || 0,
+      strengths: (evaluationData.strengths as string) || '无法分析',
+      improvements: (evaluationData.improvements as string) || '无法分析',
+      detailedAnalysis: (evaluationData.detailedAnalysis as string) || '无法分析'
     };
 
     // 根据评价类型添加不同的评分字段
     if (evaluationType === 'packaging') {
-      evaluation.colorHarmony = validateScore(evaluationData.colorHarmony) || 0;
-      evaluation.compositionBalance = validateScore(evaluationData.compositionBalance) || 0;
-      evaluation.visualHierarchy = validateScore(evaluationData.visualHierarchy) || 0;
-      evaluation.brandIdentity = validateScore(evaluationData.brandIdentity) || 0;
-      evaluation.informationClarity = validateScore(evaluationData.informationClarity) || 0;
-      evaluation.creativityScore = validateScore(evaluationData.creativityScore) || 0;
+      evaluation.colorHarmony = validateScore(evaluationData.colorHarmony as number) || 0;
+      evaluation.compositionBalance = validateScore(evaluationData.compositionBalance as number) || 0;
+      evaluation.visualHierarchy = validateScore(evaluationData.visualHierarchy as number) || 0;
+      evaluation.brandIdentity = validateScore(evaluationData.brandIdentity as number) || 0;
+      evaluation.informationClarity = validateScore(evaluationData.informationClarity as number) || 0;
+      evaluation.creativityScore = validateScore(evaluationData.creativityScore as number) || 0;
     } else {
-      evaluation.composition = validateScore(evaluationData.composition) || 0;
-      evaluation.lighting = validateScore(evaluationData.lighting) || 0;
-      evaluation.colorTone = validateScore(evaluationData.colorTone) || 0;
-      evaluation.subjectFocus = validateScore(evaluationData.subjectFocus) || 0;
-      evaluation.emotionalImpact = validateScore(evaluationData.emotionalImpact) || 0;
-      evaluation.technicalQuality = validateScore(evaluationData.technicalQuality) || 0;
+      evaluation.composition = validateScore(evaluationData.composition as number) || 0;
+      evaluation.lighting = validateScore(evaluationData.lighting as number) || 0;
+      evaluation.colorTone = validateScore(evaluationData.colorTone as number) || 0;
+      evaluation.subjectFocus = validateScore(evaluationData.subjectFocus as number) || 0;
+      evaluation.emotionalImpact = validateScore(evaluationData.emotionalImpact as number) || 0;
+      evaluation.technicalQuality = validateScore(evaluationData.technicalQuality as number) || 0;
     }
 
     // 保存到数据库
@@ -331,23 +440,12 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error('评价错误:', error);
+    const errorMsg = error instanceof Error ? error.message : '未知错误';
     return NextResponse.json(
-      { error: '服务器错误，请稍后重试', errorType: 'SERVER_ERROR' },
+      { error: '服务器错误，请稍后重试', errorType: 'SERVER_ERROR', details: errorMsg },
       { status: 500 }
     );
   }
-}
-
-// 获取分类标签
-function getCategoryLabel(category: string): string {
-  const labels: Record<string, string> = {
-    packaging_design: '包装设计',
-    product_label: '产品标签',
-    photograph: '摄影照片',
-    artwork: '艺术作品',
-    other: '其他类型'
-  };
-  return labels[category] || '未知类型';
 }
 
 // 获取历史记录

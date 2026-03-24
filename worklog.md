@@ -71,3 +71,64 @@ Stage Summary:
 - 提供"重新上传"和"继续评价"两个选项
 - 改进了JSON解析的健壮性
 - 前端UI更加友好，用户能清楚了解系统反馈
+
+---
+Task ID: 4
+Agent: Main Agent
+Task: 配置智谱 AI API Key 并修复 API 调用
+
+Work Log:
+- 用户提供了智谱 AI 的 API Key
+- 分析 SDK 配置文件格式和智谱 API 兼容性问题
+- 创建项目配置文件 .z-ai-config
+- 修改 API 路由代码，直接调用智谱 Vision API（绕过 SDK 的兼容性问题）
+- 使用 glm-4v-flash 免费视觉模型
+- 测试 API 调用成功
+- 更新前端错误提示，显示 API 配置说明
+
+Stage Summary:
+- 成功配置智谱 AI API Key
+- 解决了 SDK 与智谱 API 端点不兼容的问题
+- 系统可以正常进行图片美学评价
+- 使用 glm-4v-flash 免费模型，降低使用成本
+
+---
+Task ID: 5
+Agent: Main Agent
+Task: 编写详细的用户手册和说明书
+
+Work Log:
+- 创建 README.md 完整用户手册（约 28KB）
+  - 产品概述与设计背景
+  - 功能特点详解
+  - 系统要求说明
+  - 快速开始指南
+  - 详细使用说明
+  - 评价体系介绍
+  - 界面功能说明
+  - 常见问题解答
+  - 技术架构文档
+  - 更新日志
+- 创建 docs/QUICK_START.md 快速入门指南
+  - 5分钟上手指南
+  - 分步骤操作说明
+  - 评价结果示例
+  - 小贴士汇总
+- 创建 docs/API_CONFIG.md API 配置指南
+  - 智谱 AI 注册流程
+  - API Key 获取方法
+  - 配置文件创建步骤
+  - 验证方法
+  - 常见问题排查
+- 创建 docs/EVALUATION_DIMENSIONS.md 评价维度详解
+  - 包装设计六大维度详解
+  - 摄影/艺术六大维度详解
+  - 评分标准说明
+  - 优化建议指南
+- 创建 docs/README.md 文档索引
+
+Stage Summary:
+- 完成了完整的用户文档体系
+- 包含4份专业文档，总计约60KB文档内容
+- 文档结构清晰，易于导航
+- 为用户提供了从入门到精通的完整指南

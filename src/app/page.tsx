@@ -150,6 +150,7 @@ interface ErrorResponse {
   errorType: string
   classification?: ClassificationResult
   message?: string
+  details?: string
 }
 
 // 历史记录接口
@@ -286,6 +287,10 @@ export default function Home() {
         if (errorData.errorType === 'NOT_PACKAGING' && errorData.classification) {
           setClassification(errorData.classification)
           toast.warning('检测到非包装设计图片')
+        } else if (errorData.errorType === 'AUTH_ERROR') {
+          toast.error('AI服务认证失败，请联系管理员')
+        } else if (errorData.errorType === 'SERVICE_UNAVAILABLE') {
+          toast.error('AI服务暂时不可用，请稍后再试')
         } else {
           toast.error(errorData.error || '评价失败，请重试')
         }
@@ -574,6 +579,45 @@ export default function Home() {
                           >
                             继续评价
                           </Button>
+                        </div>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  
+                  {/* 服务不可用错误提示 */}
+                  {errorInfo && (errorInfo.errorType === 'AUTH_ERROR' || errorInfo.errorType === 'SERVICE_UNAVAILABLE') && (
+                    <Alert className="mt-4 border-red-200 bg-red-50 dark:bg-red-950/20">
+                      <AlertCircle className="h-4 w-4 text-red-500" />
+                      <AlertTitle className="text-red-700 dark:text-red-400">
+                        AI 服务配置错误
+                      </AlertTitle>
+                      <AlertDescription className="text-red-600 dark:text-red-300">
+                        <p className="mb-2">
+                          {errorInfo.error}
+                        </p>
+                        {errorInfo.details && (
+                          <p className="text-xs mb-3 opacity-70">
+                            技术详情：{errorInfo.details}
+                          </p>
+                        )}
+                        <div className="mt-3 p-3 bg-red-100/50 dark:bg-red-900/30 rounded-lg text-sm">
+                          <p className="font-medium mb-2">📋 API Token 配置方法：</p>
+                          <ol className="list-decimal list-inside space-y-1 text-xs">
+                            <li>在项目目录创建 <code className="px-1 py-0.5 bg-red-200/50 dark:bg-red-800/50 rounded">.z-ai-config</code> 文件</li>
+                            <li>添加配置内容（替换 YOUR_TOKEN）：
+                              <pre className="mt-1 p-2 bg-slate-800 text-green-400 rounded text-xs overflow-x-auto">
+{`{
+  "baseUrl": "http://172.25.136.210:8080/v1",
+  "apiKey": "Z.ai",
+  "token": "YOUR_API_TOKEN"
+}`}
+                              </pre>
+                            </li>
+                            <li>重启开发服务器</li>
+                          </ol>
+                          <p className="mt-2 text-xs">
+                            如需获取 API Token，请联系系统管理员或查看相关文档。
+                          </p>
                         </div>
                       </AlertDescription>
                     </Alert>
